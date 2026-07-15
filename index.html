@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>像素水果消消乐</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #2c3e50;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            color: #fff;
+        }
+        #game-container {
+            width: 100%;
+            max-width: 400px;
+            height: 100%;
+            max-height: 700px;
+            background-color: #1a252f;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px;
+            border: 4px solid #34495e;
+            border-radius: 10px;
+            position: relative;
+        }
+        .header {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            font-size: 18px;
+            font-weight: bold;
+            padding: 5px 0;
+            border-bottom: 2px dashed #34495e;
+        }
+        canvas {
+            background-color: #2c3e50;
+            border: 4px solid #34495e;
+            border-radius: 5px;
+            touch-action: none;
+            width: 100%;
+            aspect-ratio: 1/1;
+        }
+        .footer {
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            padding-top: 10px;
+        }
+        .btn {
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            font-size: 14px;
+            font-weight: bold;
+            border-radius: 5px;
+            cursor: pointer;
+            box-shadow: 0 4px #c0392b;
+        }
+        .btn:active {
+            box-shadow: 0 1px #c0392b;
+            transform: translateY(3px);
+        }
+        .tool-btn {
+            background-color: #3498db;
+            box-shadow: 0 4px #2980b9;
+        }
+        .tool-btn:active {
+            box-shadow: 0 1px #2980b9;
+        }
+        .tool-btn.used {
+            background-color: #7f8c8d;
+            box-shadow: 0 4px #95a5a6;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            border-radius: 6px;
+        }
+        .overlay h1 {
+            color: #f1c40f;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+        .overlay p {
+            font-size: 18px;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <!-- 头部信息 -->
+    <div class="header">
+        <div>SCORE: <span id="score-val">0</span></div>
+        <div>TIME: <span id="time-val">60</span>s</div>
+    </div>
+
+    <!-- 游戏画布 -->
+    <canvas id="gameCanvas" width="350" height="350"></canvas>
+
+    <!-- 底部控制栏 -->
+    <div class="footer">
+        <button id="tool-btn" class="btn tool-btn">加载中...</button>
+        <button id="restart-btn" class="btn">重新开始</button>
+    </div>
+
+    <!-- 游戏结束/开始遮罩 -->
+    <div id="overlay" class="overlay">
+        <h1 id="overlay-title">像素水果消消乐</h1>
+        <p id="overlay-desc">连线相同水果进行消除！</p>
+        <button id="start-btn" class="btn" style="background-color: #2ecc71; box-shadow: 0 4px #27ae60;">开始游戏</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false; // 保持像素风清晰不模糊
+
+    // 游戏配置
+    const GRID_SIZE = 7;
+    const CELL_SIZE = canvas.width / GRID_SIZE;
+    
+    // 基础水果类型颜色定义 (R=Red, O=Orange, P=Purple, Y=Yellow, G=Green, W=White, B=Black, C=Cyan冰冻色)
+    // 纯代码模拟像素画 (8x8 像素矩阵)
+    const PIXEL_ART = {
+        // 苹果
+        0: [
+            "  GG    ",
+            "  G     ",
+            " RRRRR  ",
+            "RRRRRRR ",
+            "RRRRRRR ",
+            "RRRRRRR ",
+            " RRRRR  ",
+            "  R R   "
+        ],
+        // 橙子
+        1: [
+            "  G     ",
+            " OOOOO  ",
+            "OOOOOOO ",
+            "OOOWOOO ",
+            "OOOOOOO ",
+            "OOOOOOO ",
+            " OOOOO  ",
+            "        "
+        ],
+        // 葡萄
+        2: [
+            "  G     ",
+            " PP  PP ",
+            "PPPPPPPP",
+            "PPPPPPPP",
+            " PPPPPP ",
+            "  PPPP  ",
+            "   PP   ",
+            "    P   "
+        ],
+        // 柠檬
+        3: [
+            "   Y    ",
+            "  YYY   ",
+            " YYYYY  ",
+            "YYYYYYY ",
+            "YYYYYYY ",
+            " YYYYY  ",
+            "  YYY   ",
+            "   Y    "
+        ],
+        // 🍉 爆炸西瓜 (特殊)
+        'W': [
+            " GGGGGG ",
+            "GWWWWWWG",
+            "GWBBBBWG",
+            "GWBBBBWG",
+            "GWBBBBWG",
+            "GWWWWWWG",
+            " GGGGGG ",
+            "        "
+        ],
+        // 🍌 闪电香蕉 (特殊)
+        'B': [
+            "      YY",
+            "     YY ",
+            "    YY  ",
+            "   YY   ",
+            "  YY    ",
+            " YY     ",
+            "YY      ",
+            "G       "
+        ]
+    };
+
+    const COLOR_MAP = {
+        'R': '#e74c3c', 'O': '#f39c12', 'P': '#9b59b6', 'Y': '#f1c40f', 
+        'G': '#2ecc71', 'W': '#ffffff', 'B': '#000000', ' ': 'transparent',
+        'C': '#3498db'
+    };
+
+    // 游戏变量
+    let grid = [];
+    let score = 0;
+    let timeLeft = 60;
+    let gameInterval = null;
+    let isPlaying = false;
+    
+    let selectedLine = []; // 当前连线坐标数组 [{r, c}, ...]
+    let isDrawing = false;
+
+    let currentTool = ''; // 'knife' 或 'juicer'
+    let toolUsed = false;
+    let isKnifeActive = false;
+
+    // 绑定DOM
+    const scoreVal = document.getElementById('score-val');
+    const timeVal = document.getElementById('time-val');
+    const toolBtn = document.getElementById('tool-btn');
+    const restartBtn = document.getElementById('restart-btn');
+    const startBtn = document.getElementById('start-btn');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlay-title');
+    const overlayDesc = document.getElementById('overlay-desc');
+
+    // 初始化游戏板
+    function initGrid() {
+        grid = [];
+        for (let r = 0; r < GRID_SIZE; r++) {
+            grid[r] = [];
+            for (let c = 0; c < GRID_SIZE; c++) {
+                grid[r][c] = generateRandomFruit(false);
+            }
+        }
+        // 防止开局出现死局，洗牌直到有可连线的水果（此处做简易处理，通常直接可用）
+    }
+
+    // 产生随机水果
+    function generateRandomFruit(canBeFrozen = false) {
+        const type = Math.floor(Math.random() * 4); // 0到3基础水果
+        const isFrozen = canBeFrozen && (Math.random() < Math.min(0.25, score / 5000)); // 随分数提高冰冻概率
+        return {
+            type: type,
+            special: null, // 'W' 西瓜, 'B' 香蕉
+            frozen: isFrozen
+        };
+    }
+
+    // 绘制单个像素图形
+    function drawPixelArt(artKey, x, y, size, isFrozen) {
+        const art = PIXEL_ART[artKey];
+        if (!art) return;
+        const pixelSize = size / 8;
+
+        for (let i = 0; i < 8; i++) {
+            for (let j = 0; j < 8; j++) {
+                const colorCode = art[i][j];
+                const color = COLOR_MAP[colorCode];
+                if (color && color !== 'transparent') {
+                    ctx.fillStyle = color;
+                    ctx.fillRect(x + j * pixelSize, y + i * pixelSize, pixelSize + 0.5, pixelSize + 0.5);
+                }
+            }
+        }
+
+        // 如果是冰冻状态，绘制半透明蓝色冰壳
+        if (isFrozen) {
+            ctx.fillStyle = 'rgba(52, 152, 219, 0.5)';
+            ctx.strokeStyle = '#3498db';
+            ctx.lineWidth = 3;
+            ctx.fillRect(x + 2, y + 2, size - 4, size - 4);
+            ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+        }
+    }
+
+    // 绘制游戏画面
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 1. 绘制网格背景
+        for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+                ctx.strokeStyle = '#34495e';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(c * CELL_SIZE, r * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+
+                const cell = grid[r][c];
+                if (cell) {
+                    const padding = 6;
+                    const drawX = c * CELL_SIZE + padding;
+                    const drawY = r * CELL_SIZE + padding;
+                    const drawSize = CELL_SIZE - padding * 2;
+
+                    // 绘制水果
+                    const artKey = cell.special ? cell.special : cell.type;
+                    drawPixelArt(artKey, drawX, drawY, drawSize, cell.frozen);
+                }
+            }
+        }
+
+        // 2. 绘制当前连线
+        if (selectedLine.length > 0) {
+            ctx.beginPath();
+            ctx.strokeStyle = '#f1c40f';
+            ctx.lineWidth = 5;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+
+            for (let i = 0; i < selectedLine.length; i++) {
+                const { r, c } = selectedLine[i];
+                const x = c * CELL_SIZE + CELL_SIZE / 2;
+                const y = r * CELL_SIZE + CELL_SIZE / 2;
+                if (i === 0) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            ctx.stroke();
+
+            // 绘制选中的小圆点强调
+            for (let { r, c } of selectedLine) {
+                ctx.fillStyle = 'rgba(241, 196, 15, 0.5)';
+                ctx.beginPath();
+                ctx.arc(c * CELL_SIZE + CELL_SIZE/2, r * CELL_SIZE + CELL_SIZE/2, 8, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // 3. 道具激活状态提示
+        if (isKnifeActive) {
+            ctx.fillStyle = 'rgba(231, 76, 60, 0.15)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = '#e74c3c';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(0, 0, canvas.width, canvas.height);
+        }
+    }
+
+    // 交互坐标转换
+    function getGridCoords(e) {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const x = (clientX - rect.left) * (canvas.width / rect.width);
+        const y = (clientY - rect.top) * (canvas.height / rect.height);
+        const c = Math.floor(x / CELL_SIZE);
+        const r = Math.floor(y / CELL_SIZE);
+        return { r, c };
+    }
+
+    // 点击/触摸开始
+    function handleStart(e) {
+        if (!isPlaying) return;
+        const { r, c } = getGridCoords(e);
+        if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) return;
+
+        // 1. 如果使用了像素小刀
+        if (isKnifeActive) {
+            useKnifeTool(r, c);
+            return;
+        }
+
+        const cell = grid[r][c];
+        if (!cell) return;
+
+        // 2. 如果直接点击未冻结的特殊水果，触发独立爆炸
+        if (cell.special && !cell.frozen) {
+            triggerSpecialFruit(r, c, cell.special);
+            return;
+        }
+
+        // 3. 正常连线逻辑 (冰冻的水果不能作为连线起点)
+        if (cell.frozen) return;
+
+        isDrawing = true;
+        selectedLine = [{ r, c }];
+        draw();
+    }
+
+    // 滑动中
+    function handleMove(e) {
+        if (!isDrawing || !isPlaying) return;
+        const { r, c } = getGridCoords(e);
+        if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) return;
+
+        const last = selectedLine[selectedLine.length - 1];
+        if (last.r === r && last.c === c) return; // 没变
+
+        const cell = grid[r][c];
+        if (!cell || cell.frozen) return; // 冰冻或空位不能连接
+
+        // 必须连接同一种基础水果类型，且特殊水果不能作为连线中间部分
+        const firstCell = grid[selectedLine[0].r][selectedLine[0].c];
+        if (cell.type !== firstCell.type || cell.special) return;
+
+        // 必须是相邻格子（横向、纵向，不能斜向）
+        const rowDiff = Math.abs(r - last.r);
+        const colDiff = Math.abs(c - last.c);
+        const isNeighbor = (rowDiff === 1 && colDiff === 0) || (rowDiff === 0 && colDiff === 1);
+
+        if (isNeighbor) {
+            // 回退机制：如果划回了上一个格子，则移出最后一个
+            if (selectedLine.length > 1) {
+                const secondLast = selectedLine[selectedLine.length - 2];
+                if (secondLast.r === r && secondLast.c === c) {
+                    selectedLine.pop();
+                    draw();
+                    return;
+                }
+            }
+            // 确保没有重复连接
+            const alreadySelected = selectedLine.some(item => item.r === r && item.c === c);
+            if (!alreadySelected) {
+                selectedLine.push({ r, c });
+                draw();
+            }
+        }
+    }
+
+    // 释放连线
+    function handleEnd() {
+        if (!isDrawing) return;
+        isDrawing = false;
+
+        if (selectedLine.length >= 3) {
+            eliminateLine();
+        } else {
+            selectedLine = [];
+            draw();
+        }
+    }
+
+    // 消除普通连线
+    function eliminateLine() {
+        const count = selectedLine.length;
+        let scoreGain = count * 10;
+        let timeBonus = 0;
+
+        // 如果连线5个或以上，给予时间奖励，并在终点格子准备生成特殊武器
+        let spawnSpecial = null;
+        let spawnPos = null;
+        if (count >= 5) {
+            spawnSpecial = Math.random() < 0.5 ? 'W' : 'B'; // 随机产生西瓜或香蕉
+            spawnPos = selectedLine[selectedLine.length - 1]; // 连线最后一个格子
+            timeBonus = Math.min(5, count - 4); // 奖励秒数
+        }
+
+        // 解冻相邻格子逻辑
+        const toDefrost = [];
+        for (let cellPos of selectedLine) {
+            const directions = [[-1,0], [1,0], [0,-1], [0,1]];
+            for (let [dr, dc] of directions) {
+                const nr = cellPos.r + dr;
+                const nc = cellPos.c + dc;
+                if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+                    if (grid[nr][nc] && grid[nr][nc].frozen) {
+                        toDefrost.push({ r: nr, c: nc });
+                    }
+                }
+            }
+        }
+
+        // 融化冰块
+        for (let { r, c } of toDefrost) {
+            grid[r][c].frozen = false;
+        }
+
+        // 清空选中的方块
+        for (let { r, c } of selectedLine) {
+            grid[r][c] = null;
+        }
+
+        // 生成特殊水果 (如果不小心被融化逻辑冲突，强制覆盖)
+        if (spawnSpecial && spawnPos) {
+            grid[spawnPos.r][spawnPos.c] = {
+                type: Math.floor(Math.random() * 4), // 赋予基础类型（尽管直接点击触发，基础类型用于视觉兼容）
+                special: spawnSpecial,
+                frozen: false
+            };
+        }
+
+        // 结算得分与时间
+        score += scoreGain;
+        timeLeft = Math.min(60, timeLeft + timeBonus);
+        scoreVal.innerText = score;
+        timeVal.innerText = timeLeft;
+
+        selectedLine = [];
+        applyGravity();
+    }
+
+    // 独立触发特殊水果 (点击触发)
+    function triggerSpecialFruit(r, c, type) {
+        grid[r][c] = null; // 移除自身
+        let clearedCount = 1;
+
+        if (type === 'W') {
+            // 🍉 爆炸西瓜：清除周围 3x3
+            for (let dr = -1; dr <= 1; dr++) {
+                for (let dc = -1; dc <= 1; dc++) {
+                    const nr = r + dr;
+                    const nc = c + dc;
+                    if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+                        if (grid[nr][nc]) {
+                            // 如果炸到另一个特殊方块，可以连锁触发，此处简易清除
+                            grid[nr][nc] = null;
+                            clearedCount++;
+                        }
+                    }
+                }
+            }
+        } else if (type === 'B') {
+            // 🍌 闪电香蕉：消除整行整列
+            for (let i = 0; i < GRID_SIZE; i++) {
+                if (grid[r][i]) { grid[r][i] = null; clearedCount++; }
+                if (grid[i][c]) { grid[i][c] = null; clearedCount++; }
+            }
+        }
+
+        score += clearedCount * 15;
+        scoreVal.innerText = score;
+        applyGravity();
+    }
+
+    // 像素小刀逻辑
+    function useKnifeTool(r, c) {
+        if (!grid[r][c]) return;
+        grid[r][c] = null;
+        isKnifeActive = false;
+        toolUsed = true;
+        toolBtn.classList.add('used');
+        toolBtn.innerText = "已使用";
+        applyGravity();
+    }
+
+    // 榨汁机逻辑 (重排)
+    function useJuicerTool() {
+        // 收集所有非冰冻、非特殊的普通水果
+        let fruits = [];
+        for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+                const cell = grid[r][c];
+                if (cell && !cell.frozen && !cell.special) {
+                    fruits.push({ type: cell.type });
+                }
+            }
+        }
+
+        // 打乱收集的水果
+        for (let i = fruits.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [fruits[i], fruits[j]] = [fruits[j], fruits[i]];
+        }
+
+        // 放回网格
+        let index = 0;
+        for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+                const cell = grid[r][c];
+                if (cell && !cell.frozen && !cell.special) {
+                    grid[r][c].type = fruits[index++].type;
+                }
+            }
+        }
+
+        toolUsed = true;
+        toolBtn.classList.add('used');
+        toolBtn.innerText = "已使用";
+        draw();
+    }
+
+    // 重力下落与填充
+    function applyGravity() {
+        let moved = false;
+
+        // 1. 每一列从下往上扫描，让上方非空、非冰冻的水果下落
+        for (let c = 0; c < GRID_SIZE; c++) {
+            for (let r = GRID_SIZE - 1; r >= 0; r--) {
+                if (grid[r][c] === null) {
+                    // 向上寻找第一个能下落的水果
+                    let searchR = r - 1;
+                    while (searchR >= 0) {
+                        const upperCell = grid[searchR][c];
+                        if (upperCell) {
+                            if (!upperCell.frozen) { // 冰冻的水果不能下落
+                                grid[r][c] = upperCell;
+                                grid[searchR][c] = null;
+                                moved = true;
+                                break;
+                            } else {
+                                // 遇到冰冻水果，无法穿过它，重力在它上方重新起算
+                                break;
+                            }
+                        }
+                        searchR--;
+                    }
+                }
+            }
+        }
+
+        // 2. 顶部空白处生成新水果
+        for (let c = 0; c < GRID_SIZE; c++) {
+            // 从冰冻水果上方或最顶部空缺处开始填充
+            for (let r = 0; r < GRID_SIZE; r++) {
+                if (grid[r][c] === null) {
+                    grid[r][c] = generateRandomFruit(true); // 有概率带有冰冻障碍物
+                    moved = true;
+                }
+            }
+        }
+
+        draw();
+
+        // 简易掉落动画延迟效果（再次确认是否完全下落填满）
+        if (moved) {
+            setTimeout(applyGravity, 100);
+        }
+    }
+
+    // 道具初始化
+    function setupRandomTool() {
+        toolUsed = false;
+        isKnifeActive = false;
+        toolBtn.classList.remove('used');
+        
+        currentTool = Math.random() < 0.5 ? 'knife' : 'juicer';
+        if (currentTool === 'knife') {
+            toolBtn.innerText = "🗡️ 像素小刀";
+        } else {
+            toolBtn.innerText = "🍹 榨汁机";
+        }
+    }
+
+    // 点击工具按钮
+    toolBtn.addEventListener('click', () => {
+        if (!isPlaying || toolUsed) return;
+
+        if (currentTool === 'knife') {
+            isKnifeActive = !isKnifeActive;
+            if (isKnifeActive) {
+                toolBtn.innerText = "📍 选中水果";
+            } else {
+                toolBtn.innerText = "🗡️ 像素小刀";
+            }
+            draw();
+        } else if (currentTool === 'juicer') {
+            useJuicerTool();
+        }
+    });
+
+    // 倒计时循环
+    function startTimer() {
+        clearInterval(gameInterval);
+        gameInterval = setInterval(() => {
+            timeLeft--;
+            timeVal.innerText = timeLeft;
+
+            if (timeLeft <= 0) {
+                endGame();
+            }
+        }, 1000);
+    }
+
+    // 游戏开始
+    function startGame() {
+        score = 0;
+        timeLeft = 60;
+        scoreVal.innerText = score;
+        timeVal.innerText = timeLeft;
+        
+        initGrid();
+        setupRandomTool();
+        isPlaying = true;
+        overlay.style.display = 'none';
+        
+        draw();
+        startTimer();
+    }
+
+    // 游戏结束
+    function endGame() {
+        isPlaying = false;
+        clearInterval(gameInterval);
+        overlayTitle.innerText = "游戏结束";
+        overlayDesc.innerText = `最终得分: ${score}`;
+        startBtn.innerText = "再玩一次";
+        overlay.style.display = 'flex';
+    }
+
+    // 事件监听
+    canvas.addEventListener('mousedown', handleStart);
+    canvas.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleEnd);
+
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleStart(e); });
+    canvas.addEventListener('touchmove', (e) => { e.preventDefault(); handleMove(e); });
+    window.addEventListener('touchend', handleEnd);
+
+    startBtn.addEventListener('click', startGame);
+    restartBtn.addEventListener('click', () => {
+        if(confirm("确定要重新开始吗？")) {
+            startGame();
+        }
+    });
+</script>
+</body>
+</html>
